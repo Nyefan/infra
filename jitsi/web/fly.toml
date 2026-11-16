@@ -1,0 +1,55 @@
+# Jitsi Meet web frontend (nginx). Fly terminates TLS; jitsi.nyefan.org is CNAME'd to nyefan-jitsi-web.fly.dev.
+#
+# See https://fly.io/docs/reference/configuration/ for information about how to use this file.
+
+app = 'nyefan-jitsi-web'
+primary_region = 'ord'
+kill_signal = 'SIGTERM'
+kill_timeout = '30s'
+
+[build]
+  dockerfile = 'Dockerfile'
+
+[env]
+  PUBLIC_URL = 'https://jitsi.nyefan.org'
+  TZ = 'America/New_York'
+  XMPP_SERVER = 'nyefan-jitsi-prosody.internal'
+  ENABLE_AUTH = '1'
+  ENABLE_GUESTS = '1'
+  AUTH_TYPE = 'internal'
+  ENABLE_RECORDING = '1'
+
+  DISABLE_HTTPS = '1'
+  ENABLE_HTTP_REDIRECT = '0'
+  XMPP_BOSH_URL_BASE = 'http://nyefan-jitsi-prosody.internal:5280'
+
+  # screen share + audio only, 1080p
+  RESOLUTION = '1080'
+  RESOLUTION_WIDTH = '1920'
+  START_WITH_VIDEO_MUTED = '1'
+  DESKTOP_SHARING_FRAMERATE_AUTO = '0'
+  DESKTOP_SHARING_FRAMERATE_MIN = '15'
+  DESKTOP_SHARING_FRAMERATE_MAX = '30'
+  TOOLBAR_BUTTONS = 'microphone,desktop,recording,chat,participants-pane,raisehand,tileview,fullscreen,settings,hangup'
+  HIDE_PREMEETING_BUTTONS = 'camera,select-background'
+
+  # recordings go to Tigris via jibri; no livestream, sharing links, transcription or telephony
+  ENABLE_LIVESTREAMING = '0'
+  ENABLE_FILE_RECORDING_SHARING = '0'
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = 'off'
+  auto_start_machines = false
+  min_machines_running = 0
+
+[[files]]
+  guest_path = '/config/custom-config.js'
+  local_path = './custom-config.js'
+
+[[vm]]
+  size = 'shared-cpu-1x'
+  memory = '512mb'
+  cpu_kind = 'shared'
+  cpus = 1

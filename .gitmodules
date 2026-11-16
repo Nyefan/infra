@@ -1,0 +1,3 @@
+[submodule "jitsi/docker-jitsi-meet"]
+	path = jitsi/docker-jitsi-meet
+	url = https://github.com/jitsi/docker-jitsi-meet.git

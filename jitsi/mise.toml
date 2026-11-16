@@ -1,0 +1,139 @@
+[tools]
+flyctl = "latest"
+
+[env]
+# start order; shutdown is the reverse
+JITSI_APPS = "prosody jicofo jvb jibri web"
+JITSI_APP_PREFIX = "nyefan-jitsi-"
+JITSI_DOMAIN = "jitsi.nyefan.org"
+JITSI_REGION = "ord"
+JITSI_ORG = "nyefan"
+
+[tasks.update-jitsi]
+description = "Update the docker-jitsi-meet submodule and image tags to a release tag (default: latest stable)"
+usage = 'arg "[tag]" help="Release tag, e.g. stable-11248-3"'
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+cd docker-jitsi-meet
+git fetch --quiet --tags --force origin
+tag="${usage_tag:-$(git tag -l 'stable-*' --sort=-v:refname | head -n1)}"
+git checkout --quiet "$tag"
+cd ..
+git add docker-jitsi-meet
+sed -i -E "s#(ghcr\.io/jitsi/[a-z]+):stable-[0-9-]+#\1:${tag}#" */fly.toml */Dockerfile
+echo "docker-jitsi-meet and images -> $tag"
+'''
+
+[tasks.setup]
+description = "One-time: create the fly apps, allocate the JVB dedicated IPv4 and the web certificate"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+for a in $JITSI_APPS; do
+  app="${JITSI_APP_PREFIX}$a"
+  flyctl status -a "$app" >/dev/null 2>&1 || flyctl apps create "$app" --org "$JITSI_ORG"
+done
+jvb="${JITSI_APP_PREFIX}jvb"
+web="${JITSI_APP_PREFIX}web"
+flyctl ips list -a "$jvb" --json | grep -q '"Type": *"v4"' || flyctl ips allocate-v4 -a "$jvb" --yes
+web_ips=$(flyctl ips list -a "$web" --json)
+grep -q '"Type": *"shared_v4"' <<<"$web_ips" || flyctl ips allocate-v4 --shared -a "$web"
+grep -q '"Type": *"v6"' <<<"$web_ips" || flyctl ips allocate-v6 -a "$web"
+flyctl certs list -a "$web" | grep -q "$JITSI_DOMAIN" || flyctl certs add "$JITSI_DOMAIN" -a "$web"
+echo
+echo "JVB dedicated IPv4 (put this in jvb/fly.toml JVB_ADVERTISE_IPS):"
+flyctl ips list -a "$jvb"
+echo
+echo "DNS: ${JITSI_DOMAIN}. CNAME ${JITSI_APP_PREFIX}web.fly.dev"
+'''
+
+[tasks."secrets:generate"]
+description = "Generate .secrets.env with the internal XMPP passwords (no-op if it exists)"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+[ -e .secrets.env ] && { echo ".secrets.env already exists"; exit 0; }
+umask 077
+for k in JICOFO_AUTH_PASSWORD JVB_AUTH_PASSWORD JIBRI_RECORDER_PASSWORD JIBRI_XMPP_PASSWORD; do
+  echo "$k=$(openssl rand -hex 16)"
+done > .secrets.env
+echo "wrote .secrets.env"
+'''
+
+[tasks."secrets:push"]
+description = "Stage secrets on each app (.secrets.env, plus .tigris.env for jibri); applied on next deploy"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+pick() { grep -E "^($1)=" .secrets.env; }
+pick 'JICOFO_AUTH_PASSWORD|JVB_AUTH_PASSWORD|JIBRI_RECORDER_PASSWORD|JIBRI_XMPP_PASSWORD' \
+  | flyctl secrets import --stage -a "${JITSI_APP_PREFIX}prosody"
+pick 'JICOFO_AUTH_PASSWORD' | flyctl secrets import --stage -a "${JITSI_APP_PREFIX}jicofo"
+pick 'JVB_AUTH_PASSWORD'    | flyctl secrets import --stage -a "${JITSI_APP_PREFIX}jvb"
+{ pick 'JIBRI_RECORDER_PASSWORD|JIBRI_XMPP_PASSWORD'; cat .tigris.env; } \
+  | flyctl secrets import --stage -a "${JITSI_APP_PREFIX}jibri"
+'''
+
+[tasks.deploy]
+description = "Deploy one app, or all of them in start order"
+usage = 'arg "[app]" help="prosody, jicofo, jvb, jibri or web"'
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+for a in ${usage_app:-$JITSI_APPS}; do
+  flags=(--ha=false)
+  [ "$a" = jvb ] || [ "$a" = web ] || flags+=(--no-public-ips)
+  (cd "$a" && flyctl deploy "${flags[@]}")
+done
+'''
+
+[tasks.up]
+description = "Scale every jitsi app to 1 machine (start order)"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+for a in $JITSI_APPS; do
+  app="${JITSI_APP_PREFIX}$a"
+  ids=$(flyctl machine list -a "$app" -q)
+  if [ -z "$ids" ]; then
+    flyctl scale count 1 --region "$JITSI_REGION" --yes -a "$app"
+  else
+    flyctl machine start $ids -a "$app"
+  fi
+done
+echo "up: https://${JITSI_DOMAIN}"
+'''
+
+[tasks.down]
+description = "Scale every jitsi app to 0 running machines (stops, keeps volumes/IPs)"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+reversed=""
+for a in $JITSI_APPS; do reversed="$a $reversed"; done
+for a in $reversed; do
+  app="${JITSI_APP_PREFIX}$a"
+  ids=$(flyctl machine list -a "$app" -q)
+  [ -z "$ids" ] || flyctl machine stop $ids -a "$app"
+done
+'''
+
+[tasks.status]
+description = "Show machine state for every jitsi app"
+run = '''
+#!/usr/bin/env bash
+for a in $JITSI_APPS; do flyctl machine list -a "${JITSI_APP_PREFIX}$a"; done
+'''
+
+[tasks."user:add"]
+description = "Create a host account (prints the generated password)"
+usage = 'arg "<name>" help="username"'
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+pw=$(openssl rand -base64 18)
+flyctl ssh console -a "${JITSI_APP_PREFIX}prosody" -C \
+  "/command/s6-setuidgid s6 prosodyctl --config /run/prosody/config/prosody.cfg.lua shell user create ${usage_name}@meet.jitsi ${pw}"
+echo "${usage_name} / ${pw}"
+'''

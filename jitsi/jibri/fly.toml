@@ -1,0 +1,38 @@
+# Recorder: headless Chrome + ffmpeg at 1080p, uploads to Tigris via finalize.sh. Private only.
+#
+# See https://fly.io/docs/reference/configuration/ for information about how to use this file.
+
+app = 'nyefan-jitsi-jibri'
+primary_region = 'ord'
+kill_signal = 'SIGTERM'
+kill_timeout = '2m0s'
+
+[build]
+  dockerfile = 'Dockerfile'
+
+[env]
+  PUBLIC_URL = 'https://jitsi.nyefan.org'
+  TZ = 'America/New_York'
+  XMPP_SERVER = 'nyefan-jitsi-prosody.internal'
+  ENABLE_AUTH = '1'
+  ENABLE_GUESTS = '1'
+  AUTH_TYPE = 'internal'
+  ENABLE_RECORDING = '1'
+  DISPLAY = ':0'
+  JIBRI_RECORDING_RESOLUTION = '1920x1080'
+  JIBRI_RECORDING_FRAMERATE = '30'
+  JIBRI_FINALIZE_RECORDING_SCRIPT_PATH = '/usr/local/bin/finalize-recording.sh'
+  # secrets: JIBRI_RECORDER_PASSWORD JIBRI_XMPP_PASSWORD
+  #          AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 AWS_REGION BUCKET_NAME
+
+# recordings + logs; keeps a recording around if its upload fails
+[mounts]
+  source = 'nyefan_jitsi_jibri_storage'
+  destination = '/storage'
+  initial_size = '20GB'
+
+[[vm]]
+  size = 'performance-4x'
+  memory = '8gb'
+  cpu_kind = 'performance'
+  cpus = 4

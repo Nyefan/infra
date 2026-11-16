@@ -1,9 +1,12 @@
 **/*
 
 !.gitignore
-!.tool-versions
 !LICENSE
 !README.md
+
+!jitsi
+!jitsi/*
+!jitsi/**/*
 
 !matrix
 !matrix/*

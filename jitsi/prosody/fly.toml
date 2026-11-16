@@ -1,0 +1,33 @@
+# XMPP server. Private only: reached by the other apps at nyefan-jitsi-prosody.internal over 6PN.
+#
+# See https://fly.io/docs/reference/configuration/ for information about how to use this file.
+
+app = 'nyefan-jitsi-prosody'
+primary_region = 'ord'
+kill_signal = 'SIGTERM'
+kill_timeout = '30s'
+
+[build]
+  dockerfile = 'Dockerfile'
+
+[env]
+  PUBLIC_URL = 'https://jitsi.nyefan.org'
+  TZ = 'America/New_York'
+  XMPP_SERVER = 'nyefan-jitsi-prosody.internal'
+  ENABLE_AUTH = '1'
+  ENABLE_GUESTS = '1'
+  AUTH_TYPE = 'internal'
+  ENABLE_RECORDING = '1'
+  # secrets: JICOFO_AUTH_PASSWORD JVB_AUTH_PASSWORD JIBRI_RECORDER_PASSWORD JIBRI_XMPP_PASSWORD
+
+# host accounts (prosodyctl register) must survive scale-to-0
+[mounts]
+  source = 'nyefan_jitsi_prosody_data'
+  destination = '/var/lib/prosody'
+  initial_size = '1GB'
+
+[[vm]]
+  size = 'shared-cpu-1x'
+  memory = '512mb'
+  cpu_kind = 'shared'
+  cpus = 1

@@ -1,0 +1,27 @@
+# Conference focus. Private only.
+#
+# See https://fly.io/docs/reference/configuration/ for information about how to use this file.
+
+app = 'nyefan-jitsi-jicofo'
+primary_region = 'ord'
+kill_signal = 'SIGTERM'
+kill_timeout = '30s'
+
+[build]
+  dockerfile = 'Dockerfile'
+
+[env]
+  PUBLIC_URL = 'https://jitsi.nyefan.org'
+  TZ = 'America/New_York'
+  XMPP_SERVER = 'nyefan-jitsi-prosody.internal'
+  ENABLE_AUTH = '1'
+  ENABLE_GUESTS = '1'
+  AUTH_TYPE = 'internal'
+  ENABLE_RECORDING = '1'
+  # secrets: JICOFO_AUTH_PASSWORD
+
+[[vm]]
+  size = 'shared-cpu-1x'
+  memory = '1gb'
+  cpu_kind = 'shared'
+  cpus = 1
