@@ -1,5 +1,6 @@
 [tools]
 flyctl = "latest"
+sops = "latest"
 
 [env]
 # start order; shutdown is the reverse
@@ -49,29 +50,36 @@ echo "DNS: ${JITSI_DOMAIN}. CNAME ${JITSI_APP_PREFIX}web.fly.dev"
 '''
 
 [tasks."secrets:generate"]
-description = "Generate .secrets.env with the internal XMPP passwords (no-op if it exists)"
+description = "Generate secrets.sops.env (encrypted) with the internal XMPP passwords (no-op if it exists)"
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-[ -e .secrets.env ] && { echo ".secrets.env already exists"; exit 0; }
-umask 077
+[ -e secrets.sops.env ] && { echo "secrets.sops.env already exists"; exit 0; }
 for k in JICOFO_AUTH_PASSWORD JVB_AUTH_PASSWORD JIBRI_RECORDER_PASSWORD JIBRI_XMPP_PASSWORD; do
   echo "$k=$(openssl rand -hex 16)"
-done > .secrets.env
-echo "wrote .secrets.env"
+done | sops encrypt --filename-override secrets.sops.env --input-type dotenv --output-type dotenv /dev/stdin > secrets.sops.env.tmp
+mv secrets.sops.env.tmp secrets.sops.env
+echo "wrote secrets.sops.env"
 '''
 
+[tasks."secrets:edit"]
+description = "Edit an encrypted secrets file in $EDITOR (secrets or tigris)"
+usage = 'arg "<file>" help="secrets or tigris"'
+run = 'sops edit "${usage_file}.sops.env"'
+
 [tasks."secrets:push"]
-description = "Stage secrets on each app (.secrets.env, plus .tigris.env for jibri); applied on next deploy"
+description = "Stage secrets on each app (secrets.sops.env, plus tigris.sops.env for jibri); applied on next deploy"
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-pick() { grep -E "^($1)=" .secrets.env; }
+secrets=$(sops decrypt secrets.sops.env)
+tigris=$(sops decrypt tigris.sops.env)
+pick() { grep -E "^($1)=" <<<"$secrets"; }
 pick 'JICOFO_AUTH_PASSWORD|JVB_AUTH_PASSWORD|JIBRI_RECORDER_PASSWORD|JIBRI_XMPP_PASSWORD' \
   | flyctl secrets import --stage -a "${JITSI_APP_PREFIX}prosody"
 pick 'JICOFO_AUTH_PASSWORD' | flyctl secrets import --stage -a "${JITSI_APP_PREFIX}jicofo"
 pick 'JVB_AUTH_PASSWORD'    | flyctl secrets import --stage -a "${JITSI_APP_PREFIX}jvb"
-{ pick 'JIBRI_RECORDER_PASSWORD|JIBRI_XMPP_PASSWORD'; cat .tigris.env; } \
+{ pick 'JIBRI_RECORDER_PASSWORD|JIBRI_XMPP_PASSWORD'; echo "$tigris"; } \
   | flyctl secrets import --stage -a "${JITSI_APP_PREFIX}jibri"
 '''
 

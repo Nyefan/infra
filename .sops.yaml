@@ -1,0 +1,6 @@
+# sops: anything named *.sops.* is encrypted with the personal-account KMS key.
+# Decrypting needs credentials for the `personal` AWS profile (kms:Decrypt on this key).
+creation_rules:
+  - path_regex: \.sops\.[^/]+$
+    kms: arn:aws:kms:us-east-2:450402346281:alias/sops-infra
+    aws_profile: personal

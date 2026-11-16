@@ -1,6 +1,8 @@
 **/*
 
 !.gitignore
+!.gitmodules
+!.sops.yaml
 !LICENSE
 !README.md
 

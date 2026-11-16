@@ -14,11 +14,16 @@ Every app builds a thin `Dockerfile` on top of the stock image. The stock images
 
 Meetings are screen share + audio only: the camera is removed from the UI (`web/fly.toml`, `web/custom-config.js`) and there is no Jigasi or dial-in. Hosts log in; guests join without an account.
 
-All commands are run from this directory. `flyctl` is provided by mise (`mise x -- flyctl ...`); log in once with `mise x -- flyctl auth login`.
+All commands are run from this directory. `flyctl` and `sops` are provided by mise (`mise x -- flyctl ...`); log in once with `mise x -- flyctl auth login`.
 
-Local files that are gitignored and never committed:
-- `.secrets.env`: internal XMPP passwords (created by `mise run secrets:generate`)
-- `.tigris.env`: Tigris bucket credentials, as `KEY=VALUE` lines with `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` and `BUCKET_NAME`
+### Secrets
+
+Secrets are committed encrypted with [sops](https://github.com/getsops/sops), using the KMS key `alias/sops-infra` (us-east-2) in the `personal` AWS profile; see `../.sops.yaml`. Only the values are encrypted, so the variable names stay readable in diffs. You need working `personal` credentials (`aws --profile personal sts get-caller-identity`) to decrypt or edit them.
+
+- `secrets.sops.env`: internal XMPP passwords (created by `mise run secrets:generate`)
+- `tigris.sops.env`: Tigris bucket credentials: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` and `BUCKET_NAME`
+
+Edit them with `mise run secrets:edit secrets` or `mise run secrets:edit tigris` (opens the decrypted file in `$EDITOR` and re-encrypts on save). Never write decrypted copies into the repo.
 
 ## 1. First deploy
 
@@ -42,7 +47,7 @@ Local files that are gitignored and never committed:
 
    Check the certificate with `mise x -- flyctl certs check jitsi.nyefan.org -a nyefan-jitsi-web`.
 
-4. Generate the internal passwords and stage all secrets. Make sure `.tigris.env` exists first.
+4. Generate the internal passwords and stage all secrets. `tigris.sops.env` must already exist; for a new bucket, create it with `sops edit tigris.sops.env`.
    ```shell
    mise run secrets:generate
    mise run secrets:push
@@ -75,8 +80,9 @@ mise run deploy web        # prosody | jicofo | jvb | jibri | web
 ```
 To deploy everything in start order, leave the app name off: `mise run deploy`.
 
-To change secrets, edit `.secrets.env` or `.tigris.env`, then:
+To change secrets:
 ```shell
+mise run secrets:edit secrets   # or: tigris
 mise run secrets:push
 mise run deploy
 ```
@@ -121,6 +127,6 @@ This can't be undone. It deletes the machines, volumes (including host accounts 
    ```
 3. Remove the `jitsi.nyefan.org` CNAME record.
 4. Recordings already uploaded to the Tigris bucket are **not** deleted. The bucket is managed separately with `flyctl storage`. Delete the `recordings/` prefix or the bucket yourself if you no longer want them.
-5. Optionally delete the local `.secrets.env` and `.tigris.env`.
+5. Optionally delete `secrets.sops.env` and `tigris.sops.env` (and their git history if the credentials still work). The KMS key `alias/sops-infra` is shared by the whole repo; schedule its deletion only if nothing else uses it.
 
 After this, a new deployment starts again at [1. First deploy](#1-first-deploy). `setup` allocates a new dedicated IPv4, so update `JVB_ADVERTISE_IPS` again.
