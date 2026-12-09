@@ -134,6 +134,79 @@ run = '''
 for a in $JITSI_APPS; do flyctl machine list -a "${JITSI_APP_PREFIX}$a"; done
 '''
 
+[tasks.monitor]
+description = "Follow the jibri logs and notify if a recording receives no audio for more than 60s"
+run = '''
+#!/usr/bin/env bash
+# While a recording runs, jibri logs the bitrate its browser receives every 15s:
+#   ... MediaReceivedStatusCheck.run#46: Jibri client receive bitrates: {audio={download=64, upload=0}, ...
+# audio download stays at 0 when nobody in the meeting is sending a mic track, and the recording is then
+# silent. Times come from the fly log timestamps, so the backlog flyctl replays on connect is judged correctly.
+# Works with macOS's bash 3.2.
+set -uo pipefail
+app="${JITSI_APP_PREFIX}jibri"
+limit=60
+
+notify() {
+  echo "$(date '+%H:%M:%S') $1: $2"
+  if command -v osascript >/dev/null; then
+    osascript -e "display notification \"$2\" with title \"$1\" sound name \"Basso\"" >/dev/null 2>&1
+  elif command -v notify-send >/dev/null; then
+    notify-send -u critical "$1" "$2"
+  else
+    printf '\a'
+  fi
+}
+
+to_epoch() { date -u -d "$1" +%s 2>/dev/null || date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$1" +%s; }
+
+ts_re='([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})'
+audio_re='Jibri client receive bitrates: \{audio=\{download=([0-9]+)'
+recording=0 last_audio=0 alerted=0 carry=""
+
+check() {  # $1: now (epoch)
+  if [ "$recording" = 1 ] && [ "$alerted" = 0 ] && [ $(( $1 - last_audio )) -gt "$limit" ]; then
+    alerted=1
+    notify "Jitsi recording has no audio" "No audio reached the recorder for $(( $1 - last_audio ))s. Check that the speaker's mic is sending."
+  fi
+}
+
+start_recording() {  # $1: epoch the recording started (counts as the last audio, for a grace period)
+  recording=1 last_audio=$1 alerted=0
+  echo "$(date '+%H:%M:%S') recording started; watching audio"
+}
+
+echo "following $app logs (Ctrl-C to stop)"
+while true; do
+  if IFS= read -r -t 15 part; then
+    line="$carry$part" carry=""
+  else
+    # timeout: keep any partial line, then check against the wall clock
+    [ $? -gt 128 ] || break
+    carry="$carry$part"
+    check "$(date +%s)"
+    continue
+  fi
+  [[ $line =~ $ts_re ]] || continue
+  t=$(to_epoch "${BASH_REMATCH[1]}Z") || continue
+  case "$line" in
+    *"JibriManager.startFileRecording"*) start_recording "$t" ;;
+    *"Busy status has changed: BUSY -> IDLE"*)
+      [ "$recording" = 1 ] && echo "$(date '+%H:%M:%S') recording stopped"
+      recording=0 ;;
+    *"Jibri client receive bitrates"*)
+      [ "$recording" = 1 ] || start_recording "$t"  # joined mid-recording
+      if [[ $line =~ $audio_re ]] && [ "${BASH_REMATCH[1]}" -gt 0 ]; then
+        if [ "$alerted" = 1 ]; then
+          notify "Jitsi recording audio is back" "The recorder is receiving audio again (${BASH_REMATCH[1]} kbps)."
+        fi
+        last_audio=$t alerted=0
+      fi
+      check "$t" ;;
+  esac
+done < <(while true; do flyctl logs -a "$app" 2>&1; echo "flyctl logs exited; reconnecting in 5s" >&2; sleep 5; done)
+'''
+
 [tasks."user:add"]
 description = "Create a host account (prints the generated password)"
 usage = 'arg "<name>" help="username"'

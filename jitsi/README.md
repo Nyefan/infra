@@ -116,6 +116,8 @@ mise run up
 ```
 This starts each app's machine in start order (prosody, jicofo, jvb, jibri, web). If an app has no machines at all, it creates one in `ord` with `flyctl scale count 1`. The site is usable once web is up, which takes about a minute. Check with `mise run status`.
 
+During a meeting, run `mise run monitor` in a spare terminal. It follows the jibri logs and sends a desktop notification if a recording receives no audio for more than 60s (for example, when the speaker's mic is not actually sending even though their mic button looks unmuted), and another when audio comes back.
+
 ## 5. Permanently delete
 
 This can't be undone. It deletes the machines, volumes (including host accounts and any un-uploaded recordings), the dedicated IPv4, the certificate and the secrets.
